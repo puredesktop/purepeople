@@ -256,6 +256,7 @@ const Scrim = styled.div`
   background: color-mix(in srgb, var(--pp-panel) 45%, transparent);
   backdrop-filter: blur(18px) saturate(120%); -webkit-backdrop-filter: blur(18px) saturate(120%);
   &[hidden] { display: none; }
+  @media (max-width: 768px) { padding: 8px 8px 72px; }
 `
 const Sheet = styled.section`
   flex: 1; min-width: 0; display: flex; gap: 12px;
@@ -263,6 +264,8 @@ const Sheet = styled.section`
   button { font: inherit; color: inherit; cursor: pointer; }
   button:disabled { cursor: default; opacity: .5; }
   .sp { flex: 1; }
+  /* A narrow window: the board above the person's drawer, never side by side. */
+  @media (max-width: 768px) { flex-direction: column; gap: 8px; }
 `
 const glassPanel = `
   min-height: 0; overflow: hidden; border-radius: var(--pure-chrome-radius, 3px);
@@ -273,6 +276,7 @@ const glassPanel = `
 const Main = styled.div` flex: 1; min-width: 0; display: flex; flex-direction: column; ${glassPanel} `
 const Head = styled.div`
   display: flex; align-items: flex-start; gap: 12px; padding: 18px 22px 12px; border-bottom: 1px solid var(--pp-glass-line);
+  @media (max-width: 768px) { flex-wrap: wrap; padding: 14px 14px 10px; }
 `
 const Kicker = styled.div`
   display: flex; align-items: center; gap: 8px; font-family: var(--platform-typography-font-family-mono, ui-monospace, monospace);
@@ -282,7 +286,7 @@ const Kicker = styled.div`
 const Title = styled.div` margin-top: 4px; font-size: 21px; font-weight: 600; letter-spacing: -0.01em; `
 const Sub = styled.div` margin-top: 2px; font-size: 13px; color: var(--pp-text-soft); `
 const Search = styled.label`
-  display: flex; align-items: center; gap: 8px; width: 240px; height: 34px; padding: 0 12px; border-radius: var(--pure-chrome-radius, 3px);
+  display: flex; align-items: center; gap: 8px; width: 240px; max-width: 100%; height: 34px; padding: 0 12px; border-radius: var(--pure-chrome-radius, 3px);
   background: var(--pp-wash); border: 1px solid var(--pp-glass-line); color: var(--pp-muted);
   input { border: 0; outline: 0; background: none; font: inherit; font-size: 13px; color: var(--pp-ink); flex: 1; min-width: 0; }
   input::placeholder { color: var(--pp-muted-2); }
@@ -365,6 +369,7 @@ const Button = styled.button<{ $primary?: boolean; $soft?: boolean }>`
 const Drawer = styled.aside`
   flex: 0 0 380px; display: flex; flex-direction: column; ${glassPanel}
   @media (max-width: 1100px) { flex-basis: 330px; }
+  @media (max-width: 768px) { flex: 0 1 auto; max-height: 55%; }
 `
 const DrawerHead = styled.div`
   display: flex; align-items: center; gap: 14px; padding: 20px 20px 14px; border-bottom: 1px solid var(--pp-glass-line);

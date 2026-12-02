@@ -179,12 +179,15 @@ const Scrim = styled.div`
   padding: 18px 18px 78px; /* the bottom clears the shell dock, which floats over the app */
   background: color-mix(in srgb, var(--pp-panel) 45%, transparent);
   backdrop-filter: blur(18px) saturate(120%); -webkit-backdrop-filter: blur(18px) saturate(120%);
+  @media (max-width: 768px) { padding: 8px 8px 72px; }
 `
 const Sheet = styled.section`
   flex: 1; min-width: 0; display: flex; gap: 12px;
   font-family: var(--platform-typography-font-family); color: var(--pp-ink);
   button { font: inherit; color: inherit; cursor: pointer; } button:disabled { cursor: default; opacity: .5; }
   .sp { flex: 1; }
+  /* A narrow window: the graph above the person's panel, never side by side. */
+  @media (max-width: 768px) { flex-direction: column; gap: 8px; }
 `
 const glassPanel = `
   min-height: 0; overflow: hidden; border-radius: var(--pure-chrome-radius, 3px);
@@ -228,7 +231,10 @@ const Legend = styled.div`
   i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; } i.solid { background: var(--pp-accent); } i.faded { background: var(--pp-accent); opacity: .45; }
 `
 const Empty = styled.div` position: absolute; inset: 0; display: grid; place-items: center; padding: 40px; text-align: center; color: var(--pp-muted); font-size: 14px; z-index: 1; `
-const Side = styled.aside` flex: 0 0 360px; display: flex; flex-direction: column; ${glassPanel} `
+const Side = styled.aside`
+  flex: 0 0 360px; display: flex; flex-direction: column; ${glassPanel}
+  @media (max-width: 768px) { flex: 0 1 auto; max-height: 50%; }
+`
 const SideHead = styled.div`
   display: flex; gap: 12px; align-items: center; padding: 18px 20px 14px; border-bottom: 1px solid var(--pp-glass-line);
   .name { font-size: 17px; font-weight: 600; } .role { font-size: 13px; } .org { font-size: 12.5px; color: var(--pp-muted); }

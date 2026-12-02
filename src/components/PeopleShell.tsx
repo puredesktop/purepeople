@@ -2651,6 +2651,13 @@ const Root = styled.div`
   input::placeholder {
     color: var(--pp-muted-2);
   }
+
+  /* A narrow window: the list above the record, never side by side. Held in a page keeps its own one-at-a-time view. */
+  @media (max-width: 768px) {
+    &:not([data-compact-view]) {
+      flex-direction: column;
+    }
+  }
 `
 
 /** The people/orgs column: the platform sidebar. */
@@ -2670,6 +2677,20 @@ const Rail = styled.div.attrs(chrome('sidebar'))`
     && {
       flex-basis: var(--pure-chrome-sidebar-width);
       width: var(--pure-chrome-sidebar-width);
+    }
+  }
+
+  /* A narrow window: the list stacks above the record, full width, and scrolls in its own box. Held in a page
+     (data-compact-view) keeps its own one-at-a-time layout. */
+  @media (max-width: 768px) {
+    :root:root:root body :not([data-compact-view]) > && {
+      flex: none;
+      flex-basis: auto;
+      width: 100%;
+      max-width: 100%;
+      max-height: 42vh;
+      border-right: 0;
+      border-bottom: 1px solid var(--n-line);
     }
   }
 `
@@ -2975,6 +2996,10 @@ const DetailScroll = styled.div`
   overflow-y: auto;
   min-height: 0;
   padding: 40px 48px 24px;
+
+  @media (max-width: 768px) {
+    padding: 20px 16px 20px;
+  }
 `
 
 const Measure = styled.div<{ $wide?: boolean }>`
@@ -3077,6 +3102,10 @@ const HeaderTagRow = styled.div`
   align-items: center;
   gap: 12px;
   min-width: 0;
+
+  @media (max-width: 768px) {
+    flex-wrap: wrap;
+  }
 `
 
 const InlineText = styled.div<{
@@ -3111,7 +3140,7 @@ const InlineInput = styled.input<{ $serif?: boolean; $size?: number }>`
   outline: none;
   padding: 0;
   min-width: 80px;
-  max-width: 420px;
+  max-width: min(420px, 100%);
 `
 
 const ChipRow = styled.div`
@@ -3525,6 +3554,12 @@ const Footer = styled.div`
   display: flex;
   align-items: center;
   gap: 16px;
+
+  @media (max-width: 768px) {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 16px;
+  }
 `
 
 const FooterMeta = styled.div.attrs(chrome('meta'))`

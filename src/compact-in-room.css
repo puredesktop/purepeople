@@ -137,13 +137,14 @@ html:has([data-compact-room])[data-platform-theme='dark'] {
    so the roles are restated here rather than derived. */
 html:has([data-compact-room]),
 html:has([data-compact-room]) body {
-  background: light-dark(#ffffff, #1c1c1c) !important;
+  background: var(--held-paper, light-dark(#ffffff, #1c1c1c)) !important;
 }
 html:has([data-compact-room]),
 [data-compact-room] {
   color-scheme: var(--held-scheme, light);
+  --held-paper: light-dark(#ffffff, #1c1c1c);
   color: light-dark(#1f2328, #ededed);
-  background: light-dark(#ffffff, #1c1c1c);
+  background: var(--held-paper);
   --platform-colors-text: light-dark(#1f2328, #ededed);
   --platform-colors-text-secondary: light-dark(#4b5158, #bdbdbd);
   --platform-colors-text-disabled: light-dark(#9aa0a6, #5c5c5c);
@@ -201,20 +202,73 @@ html:has([data-compact-room]),
   --pp-warn: light-dark(#c08a3e, #d69f54);
   --pp-shadow: rgba(40, 34, 30, 0.3);
 }
+/* The desk's Sepia surface palette: the held surface is the warm paper, not white. Plain values, not the --n-* neutrals:
+   on html those read --platform-colors-*, which this block restates, so a var() here would refer to itself. Accent,
+   plum and warning keep their held values. */
+html:has([data-compact-room])[data-platform-surface-palette='sepia']:not([data-platform-theme='dark']),
+html:has([data-compact-room])[data-theme='sepia']:not([data-platform-theme='dark']),
+[data-compact-room]:is(:root[data-platform-surface-palette='sepia']:not([data-platform-theme='dark']) *),
+[data-compact-room]:is(:root[data-theme='sepia']:not([data-platform-theme='dark']) *) {
+  --held-paper: #fcf8ef;
+  color: #33260f;
+  --platform-colors-text: #33260f;
+  --platform-colors-text-secondary: #5a4a30;
+  --platform-colors-text-disabled: #a8977a;
+  --platform-colors-border-strong: #a8977a;
+  --pure-chrome-sidebar: #fcf8ef;
+  --pure-chrome-surface: #fcf8ef;
+  --pure-chrome-paper: #fcf8ef;
+  --pure-chrome-well: #f7f0e1;
+  --pure-chrome-hover: #f1e8d4;
+  --pure-chrome-selection: #eadfc6;
+  --pure-chrome-line: #d9cbaf;
+  --pure-chrome-fence: #e8dcc4;
+  --pure-chrome-muted: #7a6a4f;
+  --pure-chrome-soft: #5a4a30;
+  --pp-paper: #f7f0e1;
+  --pp-paper-raised: #f7f0e1;
+  --pp-hover: #f1e8d4;
+  --pp-wash: #f7f0e1;
+  --pp-wash-deep: #d9cbaf;
+  --pp-wash-strong: #d9cbaf;
+  --pp-chip: #f7f0e1;
+  --pp-chip-text: #5a4a30;
+  --pp-card: #fcf8ef;
+  --pp-panel: #fcf8ef;
+  --pp-panel-strong: #fcf8ef;
+  --pp-popover: #fcf8ef;
+  --pp-glass-edge: #d9cbaf;
+  --pp-glass-edge-strong: #d9cbaf;
+  --pp-glass-line: #d9cbaf;
+  --pp-line: #d9cbaf;
+  --pp-line-soft: #d9cbaf;
+  --pp-line-strong: #a8977a;
+  --pp-faint: #a8977a;
+  --pp-muted-2: #7a6a4f;
+  --pp-icon: #7a6a4f;
+  --pp-muted: #7a6a4f;
+  --pp-text-soft: #5a4a30;
+  --pp-text-strong: #5a4a30;
+  --pp-text-notes: #33260f;
+  --pp-ink: #33260f;
+  --pp-ink-deep: #33260f;
+  --pp-green-wash: #eadfc6;
+  --pp-green-wash-deep: #d9cbaf;
+}
 [data-compact-room] [data-compact-part='search'] > input {
-  background: light-dark(#ffffff, #1c1c1c);
+  background: var(--held-paper);
 }
 [data-compact-room] [data-compact-view] {
   gap: 0;
   padding: 0;
-  background: light-dark(#ffffff, #1c1c1c);
+  background: var(--held-paper);
 }
 [data-compact-room] [data-compact-part='rail'][data-chrome],
 [data-compact-room] [data-compact-part='detail'] {
   border: 0;
   border-radius: 0;
   box-shadow: none;
-  background: light-dark(#ffffff, #1c1c1c);
+  background: var(--held-paper);
 }
 [data-compact-room] [data-compact-part='rail'] [data-chrome='list-row'] {
   border-radius: 0;
