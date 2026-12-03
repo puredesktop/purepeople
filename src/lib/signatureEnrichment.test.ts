@@ -114,6 +114,22 @@ describe('parseEmailSignature', () => {
     expect(elapsed).toBeLessThan(200)
     expect(parsed.emails).toEqual([])
   })
+
+  it('does not extract emails from URL query parameters and parses compact E.164 / tight area-code phones without proposing them as orgs', () => {
+    const raw = [
+      'Jamie Foster',
+      'Tel: +14155550192 | M: (415)555-0193',
+      'https://example.org/?contact=office@example.org',
+    ].join('\n')
+
+    const parsed = parseEmailSignature(raw)
+    expect(parsed.emails).toEqual([])
+    expect(parsed.phones).toEqual(['+14155550192', '(415)555-0193'])
+    expect(parsed.organization).toBeUndefined()
+    expect(parsed.websites).toEqual([
+      { label: 'example.org', url: 'https://example.org/?contact=office@example.org' },
+    ])
+  })
 })
 
 describe('matching, lockedFields diff protection, Apply & Undo lifecycle', () => {
@@ -215,11 +231,37 @@ describe('matching, lockedFields diff protection, Apply & Undo lifecycle', () =>
     // Structural sharing for untouched contact
     expect(applied.store.contacts[1]).toBe(otherContact)
 
-    // Full Undo restores exact pre-enrichment contact
-    const undone = undoSignatureEnrichment(applied.store, applied.undoSnapshot)
-    expect(undone.contact).toEqual(contact)
-    expect(undone.store.contacts[0]).toEqual(contact)
+    // Full Undo restores pre-enrichment fields while preserving intervening edits & locks
+    const editedAfterApply = upsertContact(
+      applied.store,
+      { email: contact.id, notes: 'Met at Frankfurt Book Fair' },
+      'user',
+      '2026-12-03T12:05:00.000Z',
+    ).store
+    const undone = undoSignatureEnrichment(editedAfterApply, applied.undoSnapshot, '2026-12-03T12:10:00.000Z')
+    expect(undone.contact?.title).toBeUndefined()
+    expect(undone.contact?.location).toBeUndefined()
+    expect(undone.contact?.phones).toBeUndefined()
+    expect(undone.contact?.links).toBeUndefined()
+    expect(undone.contact?.notes).toBe('Met at Frankfurt Book Fair')
+    expect(undone.contact?.lockedFields).toContain('notes')
     expect(undone.store.contacts[1]).toBe(otherContact)
+  })
+
+  it('refuses to assign an email address already owned by another contact', () => {
+    let store = upsertContact(emptyPeopleStore(), { email: 'alice@example.org', name: 'Alice' }, 'user').store
+    store = upsertContact(store, { email: 'bob@example.org', name: 'Bob' }, 'user').store
+
+    const parsed = parseEmailSignature('Alice\nVP Product, Acme\nbob@example.org | alice.alt@example.org')
+    const diff = computeSignatureDiff(store.contacts[0]!, parsed, { allContacts: store.contacts })
+    const emailDiff = diff.fields.find(f => f.field === 'emails')
+    expect(emailDiff?.arrayValues).toEqual(['alice.alt@example.org'])
+
+    // Even if a stale diff without allContacts is passed, applySignatureEnrichment guards live store ownership
+    const staleDiff = computeSignatureDiff(store.contacts[0]!, parsed)
+    const applied = applySignatureEnrichment(store, 'alice@example.org', staleDiff, ['emails'])
+    expect(applied.contact.emails).toEqual(['alice@example.org', 'alice.alt@example.org'])
+    expect(applied.contact.emails).not.toContain('bob@example.org')
   })
 
   it('allows explicit unlockContactField and lockContactField transitions', () => {

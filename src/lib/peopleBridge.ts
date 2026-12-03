@@ -108,7 +108,7 @@ export interface QueuedCheckInDraft {
   subject: string
   body: string
   queuedAt: string
-  delivery: 'puremail-intent' | 'local-outbox'
+  delivery: 'puremail-intent' | 'local-outbox' | 'local-outbox-deferred'
 }
 
 const DRAFT_OUTBOX_KEY = 'purepeople.checkin-draft-outbox.v1'
@@ -126,7 +126,6 @@ export function readCheckInDraftOutbox(): QueuedCheckInDraft[] {
 
 export async function requestMailCompose(
   recipients: { name: string; email: string }[],
-  draft?: MailComposeDraftPayload,
 ): Promise<void> {
   if (isStandaloneDevMode() || recipients.length === 0) return
   const { appSlug } = await bridge.waitForReady()
@@ -139,14 +138,7 @@ export async function requestMailCompose(
     )) as { value?: { entries?: Record<string, unknown> }; version?: string | null } | null
     const entries = {
       ...(existing?.value?.entries ?? {}),
-      [id]: {
-        id,
-        at: new Date().toISOString(),
-        from: appSlug,
-        to: recipients,
-        ...(draft?.subject ? { subject: draft.subject } : {}),
-        ...(draft?.body ? { body: draft.body } : {}),
-      },
+      [id]: { id, at: new Date().toISOString(), from: appSlug, to: recipients },
     }
     const written = (await bridge.call(PLATFORM_BRIDGE_METHODS.STORAGE_WRITE_JSON, [
       {
@@ -165,8 +157,60 @@ export async function requestMailCompose(
 }
 
 /**
+ * Write a personalized single-recipient check-in draft to PureMail's compose
+ * intent file ONLY when no other unconsumed compose intent is pending.
+ * PureMail merges all pending entries in compose-intents.json into a single
+ * draft's To list, so refusing to append when another entry is pending
+ * guarantees recipients from separate check-ins are never combined.
+ */
+async function tryWriteIsolatedCheckInComposeIntent(
+  recipient: { name: string; email: string },
+  draft: MailComposeDraftPayload,
+): Promise<boolean> {
+  if (isStandaloneDevMode() || !recipient.email.trim()) return false
+  const { appSlug } = await bridge.waitForReady()
+  const id = `people_checkin_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  for (let attempt = 0; ; attempt++) {
+    const existing = (await bridge.call(
+      PLATFORM_BRIDGE_METHODS.STORAGE_READ_JSON,
+      [{ appSlug: MAIL_APP_SLUG, fileName: COMPOSE_INTENTS_FILE }],
+    )) as { value?: { entries?: Record<string, unknown> }; version?: string | null } | null
+    const pendingEntries = existing?.value?.entries ?? {}
+    if (Object.keys(pendingEntries).length > 0) {
+      return false
+    }
+    const entries = {
+      [id]: {
+        id,
+        at: new Date().toISOString(),
+        from: appSlug,
+        to: [recipient],
+        ...(draft.subject ? { subject: draft.subject } : {}),
+        ...(draft.body ? { body: draft.body } : {}),
+      },
+    }
+    const written = (await bridge.call(PLATFORM_BRIDGE_METHODS.STORAGE_WRITE_JSON, [
+      {
+        appSlug: MAIL_APP_SLUG,
+        fileName: COMPOSE_INTENTS_FILE,
+        value: { entries },
+        ...(existing?.version !== undefined ? { ifMatch: existing.version } : {}),
+      },
+    ])) as { conflict?: boolean } | null
+    if (!written?.conflict) break
+    if (attempt >= 4) return false
+  }
+  await bridge.call(PLATFORM_BRIDGE_METHODS.WORKSPACE_OPEN_APP, [
+    { appSlug: MAIL_APP_SLUG, resourceId: `compose/${id}` },
+  ])
+  return true
+}
+
+/**
  * Queue a check-in draft to PureMail's compose outbox (desktop) or local-only
- * draft outbox (standalone dev). Never silently sends an email.
+ * draft outbox (standalone dev or when another PureMail compose intent is
+ * still unconsumed). Never silently sends an email and never merges recipients
+ * across separate personalized drafts.
  */
 export async function queueCheckInDraftOutbox(input: {
   contactId: string
@@ -178,8 +222,11 @@ export async function queueCheckInDraftOutbox(input: {
   const id = `draft_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
   let delivery: QueuedCheckInDraft['delivery'] = 'local-outbox'
   if (!isStandaloneDevMode() && input.to.email.trim()) {
-    await requestMailCompose([input.to], { subject: input.subject, body: input.body })
-    delivery = 'puremail-intent'
+    const handedOff = await tryWriteIsolatedCheckInComposeIntent(input.to, {
+      subject: input.subject,
+      body: input.body,
+    })
+    delivery = handedOff ? 'puremail-intent' : 'local-outbox-deferred'
   }
   const entry: QueuedCheckInDraft = {
     id,

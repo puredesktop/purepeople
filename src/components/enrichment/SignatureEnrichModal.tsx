@@ -74,12 +74,15 @@ export function SignatureEnrichModal({
     if (manualContactId) {
       return store.contacts.find(c => c.id === manualContactId) ?? null
     }
-    return autoMatch?.contact ?? store.contacts[0] ?? null
+    return autoMatch?.contact ?? null
   }, [manualContactId, store.contacts, autoMatch])
 
   const diff = useMemo(
-    () => (targetContact && rawText.trim() ? computeSignatureDiff(targetContact, parsed) : null),
-    [targetContact, parsed, rawText],
+    () =>
+      targetContact && rawText.trim()
+        ? computeSignatureDiff(targetContact, parsed, { allContacts: store.contacts })
+        : null,
+    [targetContact, parsed, rawText, store.contacts],
   )
 
   // Reset selected checkboxes whenever the diff fields or locked states change.
@@ -138,7 +141,7 @@ export function SignatureEnrichModal({
         // Recompute diff against latest store state to guarantee lockedFields safety.
         const liveContact = current.contacts.find(c => c.id === targetContact.id)
         if (!liveContact) return current
-        const liveDiff = computeSignatureDiff(liveContact, parsed)
+        const liveDiff = computeSignatureDiff(liveContact, parsed, { allContacts: current.contacts })
         const result = applySignatureEnrichment(current, liveContact.id, liveDiff, chosen)
         snapshot = result.undoSnapshot
         applied = result.appliedFields
@@ -266,8 +269,8 @@ export function SignatureEnrichModal({
                 <option value="">
                   {autoMatch
                     ? `Auto-matched (${autoMatch.matchReason}): ${autoMatch.contact.name}`
-                    : targetContact
-                      ? `Default: ${targetContact.name}`
+                    : store.contacts.length > 0
+                      ? 'Choose a target contact…'
                       : 'No contacts in directory'}
                 </option>
                 {store.contacts.map(contact => (
@@ -311,7 +314,9 @@ export function SignatureEnrichModal({
               </EmptyPreview>
             ) : !targetContact ? (
               <EmptyPreview>
-                Add a contact in PurePeople first to preview a diff and apply enrichments.
+                {store.contacts.length === 0
+                  ? 'Add a contact in PurePeople first to preview a diff and apply enrichments.'
+                  : 'No existing contact matched this signature automatically. Choose a target contact on the left to preview a field-by-field diff.'}
               </EmptyPreview>
             ) : !diff || diff.fields.length === 0 ? (
               <EmptyPreview>

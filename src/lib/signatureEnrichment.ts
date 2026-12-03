@@ -59,6 +59,13 @@ export interface EnrichmentUndoSnapshot {
   previousContact: ContactRecord
   appliedFields: EnrichmentFieldKey[]
   appliedAt: string
+  previousScalars: Partial<Record<'name' | 'title' | 'org' | 'location', string | undefined>>
+  addedEmails: string[]
+  addedPhones: string[]
+  addedLinkUrls: string[]
+  previousPhonesUndefined: boolean
+  previousLinksUndefined: boolean
+  previousEnrichmentSource?: ContactRecord['sources'][number]
 }
 
 export interface SignatureSamplePreset {
@@ -297,7 +304,7 @@ const BARE_SOCIAL_RE =
 const LABELED_HANDLE_RE =
   /\b(linkedin|github|twitter|x|bluesky|bsky|mastodon)\s*[:\-]\s*@([A-Za-z0-9._-]{1,64})\b/gi
 const PHONE_CANDIDATE_RE =
-  /(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s.-]\d{2,4}[\s.-]\d{2,5}(?:[\s.-]\d{1,4})?(?:\s*(?:x|ext\.?)\s*\d{1,6})?/gi
+  /(?:\+\d{7,15}\b|(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{2,4}[\s.-]\d{2,5}(?:[\s.-]\d{1,4})?)(?:\s*(?:x|ext\.?)\s*\d{1,6})?/gi
 
 function cleanTrailingPunctuation(token: string): string {
   return token.replace(/[.,;:'"!?)\]]+$/, '')
@@ -544,39 +551,39 @@ export function parseEmailSignature(rawText: string): ParsedSignature {
   const textSegmentsByLine: string[][] = []
 
   for (const line of filteredLines) {
-    // 1. Extract emails
-    for (const match of line.matchAll(EMAIL_RE)) {
-      const normalized = normalizeEmail(match[0])
-      if (!normalized || isMachineEmail(normalized) || emailSet.has(normalized)) continue
-      emailSet.add(normalized)
-      emails.push(normalized)
-    }
-
-    // 2. Extract labeled social handles (e.g. "X: @sarahchen")
-    for (const match of line.matchAll(LABELED_HANDLE_RE)) {
-      const social = handleToSocialUrl(match[1] ?? '', match[2] ?? '')
-      if (social) addLink(social)
-    }
-
-    // 3. Extract explicit http(s) / www URLs
+    // 1. Extract explicit http(s) / www URLs first so query-param emails aren't captured as contact emails
     for (const match of line.matchAll(URL_RE)) {
       const url = toNormalizedUrl(match[0])
       if (!url) continue
       addLink({ label: urlLinkLabel(url), url })
     }
 
-    // 4. Extract bare social domains (e.g. "linkedin.com/in/mayalin", "github.com/sarahchen")
+    // 2. Extract bare social domains (e.g. "linkedin.com/in/mayalin", "github.com/sarahchen")
     for (const match of line.matchAll(BARE_SOCIAL_RE)) {
       const url = toNormalizedUrl(match[1] ?? '')
       if (!url) continue
       addLink({ label: urlLinkLabel(url), url })
     }
 
-    // 5. Extract phone numbers (strip URLs & emails first so digits inside URLs don't trigger)
-    const lineForPhone = line
-      .replace(EMAIL_RE, ' ')
+    // 3. Extract labeled social handles (e.g. "X: @sarahchen")
+    const lineWithoutUrls = line
       .replace(URL_RE, ' ')
       .replace(BARE_SOCIAL_RE, ' ')
+    for (const match of lineWithoutUrls.matchAll(LABELED_HANDLE_RE)) {
+      const social = handleToSocialUrl(match[1] ?? '', match[2] ?? '')
+      if (social) addLink(social)
+    }
+
+    // 4. Extract emails from URL-stripped line
+    for (const match of lineWithoutUrls.matchAll(EMAIL_RE)) {
+      const normalized = normalizeEmail(match[0])
+      if (!normalized || isMachineEmail(normalized) || emailSet.has(normalized)) continue
+      emailSet.add(normalized)
+      emails.push(normalized)
+    }
+
+    // 5. Extract phone numbers (strip URLs & emails first so digits inside URLs don't trigger)
+    const lineForPhone = lineWithoutUrls.replace(EMAIL_RE, ' ')
     for (const match of lineForPhone.matchAll(PHONE_CANDIDATE_RE)) {
       const candidate = normalizePhoneDisplay(match[0])
       const digits = phoneDigits(candidate)
@@ -593,10 +600,10 @@ export function parseEmailSignature(rawText: string): ParsedSignature {
       .split(/\s*[|·•]\s*/)
       .map(part => {
         const withoutTokens = part
-          .replace(EMAIL_RE, '')
-          .replace(LABELED_HANDLE_RE, '')
           .replace(URL_RE, '')
           .replace(BARE_SOCIAL_RE, '')
+          .replace(LABELED_HANDLE_RE, '')
+          .replace(EMAIL_RE, '')
           .replace(PHONE_CANDIDATE_RE, '')
           .replace(/\b(?:o|m|c|t|d|w|e|tel|mob|cell|office|phone|email|web|site|linkedin|github|twitter|x)\s*[:\-]\s*/gi, '')
           .replace(/\(\s*[omcd]\s*\)/gi, '')
@@ -681,7 +688,15 @@ export function parseEmailSignature(rawText: string): ParsedSignature {
     for (let i = 0; i < flatSegments.length; i += 1) {
       if (consumed.has(i)) continue
       const candidate = flatSegments[i]!.text
-      if (candidate.length >= 2 && candidate.length <= 80 && !looksLikeLocation(candidate)) {
+      const digitCount = (candidate.match(/\d/g) ?? []).length
+      const hasLetters = /[A-Za-zÀ-ÿ]{2}/.test(candidate)
+      if (
+        candidate.length >= 2 &&
+        candidate.length <= 80 &&
+        hasLetters &&
+        digitCount / candidate.length <= 0.35 &&
+        !looksLikeLocation(candidate)
+      ) {
         organization = candidate
         consumed.add(i)
         break
@@ -735,13 +750,31 @@ function isPlaceholderName(contact: ContactRecord): boolean {
   return contact.emails.some(email => normalizeEmail(email) === trimmed)
 }
 
+function emailsOwnedByOtherContacts(
+  allContacts: readonly ContactRecord[] | undefined,
+  contactId: string,
+): Set<string> {
+  const owned = new Set<string>()
+  if (!allContacts) return owned
+  for (const other of allContacts) {
+    if (other.id === contactId) continue
+    for (const email of other.emails) {
+      const normalized = normalizeEmail(email)
+      if (normalized) owned.add(normalized)
+    }
+  }
+  return owned
+}
+
 /**
  * Compute a field-by-field enrichment diff against a contact while strictly
- * flagging every field listed in `contact.lockedFields`.
+ * flagging every field listed in `contact.lockedFields` and excluding email
+ * addresses already owned by another contact.
  */
 export function computeSignatureDiff(
   contact: ContactRecord,
   parsed: ParsedSignature,
+  options?: { allContacts?: readonly ContactRecord[] },
 ): SignatureEnrichmentDiff {
   const fields: SignatureFieldDiff[] = []
 
@@ -804,10 +837,18 @@ export function computeSignatureDiff(
   addScalar('org', 'Organisation', contact.org, parsed.organization)
   addScalar('location', 'Location', contact.location, parsed.location)
 
-  // Emails (additive)
+  // Emails (additive; never assign an email already owned by another contact)
   if (parsed.emails.length > 0) {
     const known = new Set(contact.emails.map(normalizeEmail))
-    const additions = parsed.emails.filter(email => !known.has(normalizeEmail(email)))
+    const otherOwned = emailsOwnedByOtherContacts(options?.allContacts, contact.id)
+    const conflicting = parsed.emails.filter(email => {
+      const norm = normalizeEmail(email)
+      return !known.has(norm) && otherOwned.has(norm)
+    })
+    const additions = parsed.emails.filter(email => {
+      const norm = normalizeEmail(email)
+      return !known.has(norm) && !otherOwned.has(norm)
+    })
     const locked = isFieldLocked(contact, 'emails')
     if (additions.length === 0) {
       fields.push({
@@ -817,7 +858,10 @@ export function computeSignatureDiff(
         proposedDisplay: parsed.emails.join(', '),
         status: 'unchanged',
         isLocked: locked,
-        reason: 'Already on contact',
+        reason:
+          conflicting.length > 0
+            ? `Skipped — ${conflicting.join(', ')} already belongs to another contact`
+            : 'Already on contact',
         defaultSelected: false,
         arrayValues: [],
       })
@@ -841,7 +885,10 @@ export function computeSignatureDiff(
         proposedDisplay: `+ ${additions.join(', ')}`,
         status: contact.emails.length ? 'update' : 'new',
         isLocked: false,
-        reason: `Adds ${additions.length} new ${additions.length === 1 ? 'email' : 'emails'}`,
+        reason:
+          conflicting.length > 0
+            ? `Adds ${additions.length} new email(s); skips ${conflicting.length} owned by another contact`
+            : `Adds ${additions.length} new ${additions.length === 1 ? 'email' : 'emails'}`,
         defaultSelected: true,
         arrayValues: additions,
       })
@@ -1032,6 +1079,16 @@ export function applySignatureEnrichment(
   const next: ContactRecord = structuredClone(existing)
   const appliedFields: EnrichmentFieldKey[] = []
   const skippedLockedFields: EnrichmentFieldKey[] = []
+  const otherOwnedEmails = emailsOwnedByOtherContacts(store.contacts, contactId)
+  const previousScalars: EnrichmentUndoSnapshot['previousScalars'] = {}
+  const addedEmails: string[] = []
+  const addedPhones: string[] = []
+  const addedLinkUrls: string[] = []
+  const previousPhonesUndefined = existing.phones === undefined
+  const previousLinksUndefined = existing.links === undefined
+  const previousEnrichmentSource = (existing.sources ?? []).find(
+    source => source.app === 'signature-enrichment',
+  )
 
   for (const item of diff.fields) {
     if (!selectedSet.has(item.field)) continue
@@ -1044,24 +1101,29 @@ export function applySignatureEnrichment(
     }
 
     if (item.field === 'name' && item.scalarValue) {
+      previousScalars.name = existing.name
       next.name = item.scalarValue
       appliedFields.push('name')
     } else if (item.field === 'title' && item.scalarValue) {
+      previousScalars.title = existing.title
       next.title = item.scalarValue
       appliedFields.push('title')
     } else if (item.field === 'org' && item.scalarValue) {
+      previousScalars.org = existing.org
       next.org = item.scalarValue
       appliedFields.push('org')
     } else if (item.field === 'location' && item.scalarValue) {
+      previousScalars.location = existing.location
       next.location = item.scalarValue
       appliedFields.push('location')
     } else if (item.field === 'emails' && item.arrayValues?.length) {
       const known = new Set(next.emails.map(normalizeEmail))
       const fresh = item.arrayValues
         .map(normalizeEmail)
-        .filter(email => email && !known.has(email))
+        .filter(email => email && !known.has(email) && !otherOwnedEmails.has(email))
       if (fresh.length > 0) {
         next.emails = [...next.emails, ...fresh]
+        addedEmails.push(...fresh)
         appliedFields.push('emails')
       }
     } else if (item.field === 'phones' && item.arrayValues?.length) {
@@ -1073,15 +1135,36 @@ export function applySignatureEnrichment(
       })
       if (fresh.length > 0) {
         next.phones = [...existingPhones, ...fresh]
+        addedPhones.push(...fresh)
         appliedFields.push('phones')
       }
     } else if (item.field === 'links' && item.linkValues?.length) {
+      const existingUrls = new Set((next.links ?? []).map(link => link.url.toLowerCase()))
       const mergedLinks = normalizeLinks([...(next.links ?? []), ...item.linkValues])
       if (mergedLinks && mergedLinks.length > (next.links ?? []).length) {
+        for (const link of mergedLinks) {
+          if (!existingUrls.has(link.url.toLowerCase())) {
+            addedLinkUrls.push(link.url.toLowerCase())
+          }
+        }
         next.links = mergedLinks
         appliedFields.push('links')
       }
     }
+  }
+
+  const baseUndoSnapshot: EnrichmentUndoSnapshot = {
+    contactId: existing.id,
+    previousContact,
+    appliedFields,
+    appliedAt: now,
+    previousScalars,
+    addedEmails,
+    addedPhones,
+    addedLinkUrls,
+    previousPhonesUndefined,
+    previousLinksUndefined,
+    ...(previousEnrichmentSource ? { previousEnrichmentSource: structuredClone(previousEnrichmentSource) } : {}),
   }
 
   if (appliedFields.length === 0) {
@@ -1090,12 +1173,7 @@ export function applySignatureEnrichment(
       contact: existing,
       appliedFields,
       skippedLockedFields,
-      undoSnapshot: {
-        contactId: existing.id,
-        previousContact,
-        appliedFields: [],
-        appliedAt: now,
-      },
+      undoSnapshot: baseUndoSnapshot,
     }
   }
 
@@ -1117,24 +1195,64 @@ export function applySignatureEnrichment(
     contact: next,
     appliedFields,
     skippedLockedFields,
-    undoSnapshot: {
-      contactId: existing.id,
-      previousContact,
-      appliedFields,
-      appliedAt: now,
-    },
+    undoSnapshot: baseUndoSnapshot,
   }
 }
 
-/** Restore the contact to its exact pre-enrichment state. */
+/**
+ * Field-scoped Undo: reverts ONLY the fields applied by this enrichment snapshot
+ * on the live contact record, preserving any intervening edits and newly added
+ * `lockedFields` entries made since Apply.
+ */
 export function undoSignatureEnrichment(
   store: PeopleStore,
   snapshot: EnrichmentUndoSnapshot,
   now = new Date().toISOString(),
 ): { store: PeopleStore; contact: ContactRecord | null } {
-  const exists = store.contacts.some(record => record.id === snapshot.contactId)
-  if (!exists) return { store, contact: null }
-  const restored = structuredClone(snapshot.previousContact)
+  const live = store.contacts.find(record => record.id === snapshot.contactId)
+  if (!live) return { store, contact: null }
+
+  const restored: ContactRecord = structuredClone(live)
+  const appliedSet = new Set(snapshot.appliedFields)
+
+  if (appliedSet.has('name') && snapshot.previousScalars.name !== undefined) {
+    restored.name = snapshot.previousScalars.name
+  }
+  for (const field of ['title', 'org', 'location'] as const) {
+    if (!appliedSet.has(field)) continue
+    const prev = snapshot.previousScalars[field]
+    if (prev === undefined) delete restored[field]
+    else restored[field] = prev
+  }
+
+  if (appliedSet.has('emails') && snapshot.addedEmails.length > 0) {
+    const removeSet = new Set(snapshot.addedEmails.map(normalizeEmail))
+    const remaining = restored.emails.filter(email => !removeSet.has(normalizeEmail(email)))
+    if (remaining.length > 0) restored.emails = remaining
+  }
+
+  if (appliedSet.has('phones') && snapshot.addedPhones.length > 0) {
+    const removeDigits = new Set(snapshot.addedPhones.map(phoneDigits))
+    const remaining = (restored.phones ?? []).filter(phone => !removeDigits.has(phoneDigits(phone)))
+    if (remaining.length === 0 && snapshot.previousPhonesUndefined) delete restored.phones
+    else restored.phones = remaining
+  }
+
+  if (appliedSet.has('links') && snapshot.addedLinkUrls.length > 0) {
+    const removeUrls = new Set(snapshot.addedLinkUrls.map(url => url.toLowerCase()))
+    const remaining = (restored.links ?? []).filter(link => !removeUrls.has(link.url.toLowerCase()))
+    if (remaining.length === 0 && snapshot.previousLinksUndefined) delete restored.links
+    else restored.links = remaining
+  }
+
+  const withoutStamp = (restored.sources ?? []).filter(
+    source => !(source.app === 'signature-enrichment' && source.at === snapshot.appliedAt),
+  )
+  restored.sources = snapshot.previousEnrichmentSource
+    ? [structuredClone(snapshot.previousEnrichmentSource), ...withoutStamp]
+    : withoutStamp
+  restored.updatedAt = now
+
   const contacts = store.contacts.map(record =>
     record.id === snapshot.contactId ? restored : record,
   )

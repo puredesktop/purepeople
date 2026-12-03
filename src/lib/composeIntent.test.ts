@@ -4,7 +4,7 @@ const call = vi.hoisted(() => vi.fn())
 vi.mock('@purescience/platform-ui/bridge/client', () => ({ bridge: { call, waitForReady: async () => ({ appSlug: 'people' }), onEvent: () => () => undefined } }))
 vi.mock('@purescience/platform-ui/bridge/context', () => ({ clearPlatformContext: vi.fn(), publishContext: vi.fn() }))
 
-const { requestMailCompose } = await import('./peopleBridge')
+const { queueCheckInDraftOutbox, requestMailCompose } = await import('./peopleBridge')
 
 /** One version-checked file, as the shell's JSON store has it. */
 let file: { entries: Record<string, unknown> }
@@ -44,5 +44,26 @@ describe('requestMailCompose over Mail\'s shared file', () => {
     await requestMailCompose([{ name: 'Ana', email: 'ana@x.example' }])
     expect(Object.keys(file.entries)).toHaveLength(2)
     expect(file.entries.fromMail).toEqual({ id: 'fromMail' })
+  })
+
+  it('refuses to combine a second personalized check-in draft into a non-empty compose-intents.json', async () => {
+    const first = await queueCheckInDraftOutbox({
+      contactId: 'alex@x.example',
+      to: { name: 'Alex', email: 'alex@x.example' },
+      subject: 'Checking in Alex',
+      body: 'Hi Alex',
+    })
+    expect(first.delivery).toBe('puremail-intent')
+    expect(Object.keys(file.entries)).toHaveLength(1)
+
+    const second = await queueCheckInDraftOutbox({
+      contactId: 'sam@x.example',
+      to: { name: 'Sam', email: 'sam@x.example' },
+      subject: 'Checking in Sam',
+      body: 'Hi Sam',
+    })
+    expect(second.delivery).toBe('local-outbox-deferred')
+    // compose-intents.json still holds ONLY Alex's draft — never combined with Sam!
+    expect(Object.keys(file.entries)).toHaveLength(1)
   })
 })

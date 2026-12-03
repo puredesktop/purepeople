@@ -158,6 +158,38 @@ export function warmthTierForScore(score: number): WarmthTier {
   return 'cold'
 }
 
+const NON_INTERACTION_SOURCE_APPS = new Set([
+  'signature-enrichment',
+  'import',
+  'csv',
+  'agent',
+])
+
+const INTERNAL_CONTEXT_PREFIXES = [
+  'enriched from email signature',
+  'check-in logged',
+  'check-in drafted:',
+]
+
+function isInteractionSource(source: { app: string; context?: string }): boolean {
+  const app = source.app.trim().toLowerCase()
+  if (!app || NON_INTERACTION_SOURCE_APPS.has(app)) return false
+  // Ordinary contact edits from upsertContact stamp `{ app: 'user', at }` without context;
+  // only explicit user touch logs carry a non-empty context.
+  if (app === 'user') return Boolean(source.context?.trim())
+  return true
+}
+
+function isRecipientSafeContext(context: string | undefined): string | undefined {
+  const trimmed = context?.trim()
+  if (!trimmed) return undefined
+  const lower = trimmed.toLowerCase()
+  if (INTERNAL_CONTEXT_PREFIXES.some(prefix => lower.startsWith(prefix))) {
+    return undefined
+  }
+  return trimmed
+}
+
 function assessWithLookup(
   contact: ContactRecord,
   nowMs: number,
@@ -173,12 +205,13 @@ function assessWithLookup(
   let lastTouchContext: string | undefined
 
   for (const source of contact.sources ?? []) {
+    if (!isInteractionSource(source)) continue
     const ms = parseTimestamp(source.at)
     if (ms !== null && (latestMs === null || ms > latestMs)) {
       latestMs = ms
       latestIso = source.at
     }
-    const ctx = source.context?.trim()
+    const ctx = isRecipientSafeContext(source.context)
     if (ctx && (ms ?? 0) >= latestContextMs) {
       latestContextMs = ms ?? 0
       lastTouchContext = ctx
@@ -191,7 +224,7 @@ function assessWithLookup(
       latestMs = ms
       latestIso = encounter.at
     }
-    const subject = encounter.subject?.trim()
+    const subject = isRecipientSafeContext(encounter.subject)
     if (subject && (ms ?? 0) >= latestContextMs) {
       latestContextMs = ms ?? 0
       lastTouchContext = subject
@@ -199,15 +232,11 @@ function assessWithLookup(
   }
 
   if (latestMs === null) {
-    const fallbackMs = parseTimestamp(contact.updatedAt) ?? parseTimestamp(contact.firstSeenAt)
+    const fallbackMs = parseTimestamp(contact.firstSeenAt)
     if (fallbackMs !== null) {
       latestMs = fallbackMs
       latestIso = new Date(fallbackMs).toISOString()
     }
-  }
-
-  if (!lastTouchContext && contact.customer?.nextAction?.trim()) {
-    lastTouchContext = contact.customer.nextAction.trim()
   }
 
   const daysSinceLastTouch =
@@ -409,7 +438,6 @@ export function generateCheckInDraft(
   const firstName = firstNameOf(contact)
   const org = contact.org?.trim()
   const title = contact.title?.trim()
-  const nextAction = contact.customer?.nextAction?.trim()
   const generatedAt = options?.now ?? new Date().toISOString()
 
   const orgLine = org
@@ -425,11 +453,10 @@ export function generateCheckInDraft(
         ? `it has been a few weeks since we last spoke`
         : 'I wanted to stay in touch'
 
+  // Only reference real shared conversation/meeting context — never internal CRM nextAction reminders.
   const contextSentence = lastTouchContext
     ? `I was thinking back to our last exchange on "${lastTouchContext}" and wanted to see how things have progressed.`
-    : nextAction
-      ? `I wanted to follow up on "${nextAction}" and see how things look from your side.`
-      : `Realized ${timePhrase}, and wanted to check in.`
+    : `Realized ${timePhrase}, and wanted to check in.`
 
   let subject: string
   let body: string

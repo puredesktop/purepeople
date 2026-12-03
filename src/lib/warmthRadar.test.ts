@@ -234,4 +234,44 @@ describe('check-in draft generation & store mutations', () => {
     expect(refreshed.tier).toBe('warm')
     expect(refreshed.daysSinceLastTouch).toBe(0)
   })
+
+  it('ignores non-interaction source stamps (signature-enrichment, agent, ordinary user edits) so warmth does not falsely reset', () => {
+    const coldContact = makeContact({
+      id: 'cold-vip',
+      name: 'Cold VIP',
+      isVip: true,
+      cadenceDays: 30,
+      lastSeenAt: daysAgoIso(65),
+      sources: [
+        { app: 'signature-enrichment', at: NOW, context: 'Enriched from email signature' },
+        { app: 'user', at: NOW }, // ordinary profile edit without touch context
+        { app: 'agent', at: NOW },
+        { app: 'mail', at: daysAgoIso(65), context: 'Autumn planning' },
+      ],
+    })
+    const assessed = assessContactWarmth(coldContact, { now: NOW })
+    expect(assessed.daysSinceLastTouch).toBe(65)
+    expect(assessed.tier).toBe('cold')
+    expect(assessed.isCoolingVip).toBe(true)
+    expect(assessed.lastTouchContext).toBe('Autumn planning')
+  })
+
+  it('never leaks internal customer.nextAction reminders into recipient-facing check-in drafts', () => {
+    const contact = makeContact({
+      id: 'lead',
+      name: 'Taylor Brooks',
+      org: 'Example Press',
+      lastSeenAt: daysAgoIso(52),
+      sources: [{ app: 'mail', at: daysAgoIso(52) }],
+      customer: {
+        status: 'Lead',
+        nextAction: 'Ask finance for bottom-line pricing before call',
+      },
+    })
+    const assessed = assessContactWarmth(contact, { now: NOW })
+    expect(assessed.lastTouchContext).toBeUndefined()
+    const draft = generateCheckInDraft(assessed, { tone: 'warm', now: NOW })
+    expect(draft.subject).not.toContain('bottom-line pricing')
+    expect(draft.body).not.toContain('bottom-line pricing')
+  })
 })

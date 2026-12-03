@@ -209,7 +209,9 @@ export function WarmthRadarView({
       setDraftStatus(
         queued.delivery === 'puremail-intent'
           ? `Queued to PureMail Draft Outbox for ${activeDraftAssessment.contact.name} (never sent automatically).`
-          : `Saved to local PureMail Draft Outbox for ${activeDraftAssessment.contact.name} — review before sending.`,
+          : queued.delivery === 'local-outbox-deferred'
+            ? `Saved to local PureMail Draft Outbox for ${activeDraftAssessment.contact.name} (another PureMail draft is still pending — kept separate so recipients are never combined).`
+            : `Saved to local PureMail Draft Outbox for ${activeDraftAssessment.contact.name} — review before sending.`,
       )
     } catch (error) {
       setDraftStatus(error instanceof Error ? error.message : 'Could not queue draft.')
