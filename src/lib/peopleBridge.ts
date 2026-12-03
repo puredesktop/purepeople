@@ -96,8 +96,37 @@ export async function saveTextFileAs(
 const MAIL_APP_SLUG = 'mail'
 const COMPOSE_INTENTS_FILE = 'compose-intents.json'
 
+export interface MailComposeDraftPayload {
+  subject?: string
+  body?: string
+}
+
+export interface QueuedCheckInDraft {
+  id: string
+  contactId: string
+  to: { name: string; email: string }
+  subject: string
+  body: string
+  queuedAt: string
+  delivery: 'puremail-intent' | 'local-outbox'
+}
+
+const DRAFT_OUTBOX_KEY = 'purepeople.checkin-draft-outbox.v1'
+
+export function readCheckInDraftOutbox(): QueuedCheckInDraft[] {
+  try {
+    const raw = window.localStorage.getItem(DRAFT_OUTBOX_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
 export async function requestMailCompose(
   recipients: { name: string; email: string }[],
+  draft?: MailComposeDraftPayload,
 ): Promise<void> {
   if (isStandaloneDevMode() || recipients.length === 0) return
   const { appSlug } = await bridge.waitForReady()
@@ -110,7 +139,14 @@ export async function requestMailCompose(
     )) as { value?: { entries?: Record<string, unknown> }; version?: string | null } | null
     const entries = {
       ...(existing?.value?.entries ?? {}),
-      [id]: { id, at: new Date().toISOString(), from: appSlug, to: recipients },
+      [id]: {
+        id,
+        at: new Date().toISOString(),
+        from: appSlug,
+        to: recipients,
+        ...(draft?.subject ? { subject: draft.subject } : {}),
+        ...(draft?.body ? { body: draft.body } : {}),
+      },
     }
     const written = (await bridge.call(PLATFORM_BRIDGE_METHODS.STORAGE_WRITE_JSON, [
       {
@@ -126,6 +162,41 @@ export async function requestMailCompose(
   await bridge.call(PLATFORM_BRIDGE_METHODS.WORKSPACE_OPEN_APP, [
     { appSlug: MAIL_APP_SLUG, resourceId: `compose/${id}` },
   ])
+}
+
+/**
+ * Queue a check-in draft to PureMail's compose outbox (desktop) or local-only
+ * draft outbox (standalone dev). Never silently sends an email.
+ */
+export async function queueCheckInDraftOutbox(input: {
+  contactId: string
+  to: { name: string; email: string }
+  subject: string
+  body: string
+}): Promise<QueuedCheckInDraft> {
+  const queuedAt = new Date().toISOString()
+  const id = `draft_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  let delivery: QueuedCheckInDraft['delivery'] = 'local-outbox'
+  if (!isStandaloneDevMode() && input.to.email.trim()) {
+    await requestMailCompose([input.to], { subject: input.subject, body: input.body })
+    delivery = 'puremail-intent'
+  }
+  const entry: QueuedCheckInDraft = {
+    id,
+    contactId: input.contactId,
+    to: input.to,
+    subject: input.subject,
+    body: input.body,
+    queuedAt,
+    delivery,
+  }
+  try {
+    const existing = readCheckInDraftOutbox()
+    window.localStorage.setItem(DRAFT_OUTBOX_KEY, JSON.stringify([entry, ...existing].slice(0, 50)))
+  } catch {
+    // Ignore storage quota / privacy mode errors in non-persistent frames.
+  }
+  return entry
 }
 
 /**

@@ -52,6 +52,13 @@ export function consolidateContactRecords(survivor: ContactRecord, absorbed: Con
     result.notesHtml = absorbed.notesHtml
   }
   if (!result.customer && absorbed.customer) result.customer = { ...absorbed.customer }
+  if (!result.location && absorbed.location && !survivor.lockedFields?.includes('location')) {
+    result.location = absorbed.location
+  }
+  if (survivor.isVip || absorbed.isVip) result.isVip = true
+  if (result.cadenceDays === undefined && absorbed.cadenceDays !== undefined) {
+    result.cadenceDays = absorbed.cadenceDays
+  }
   result.alternatives = retainAlternatives(result, survivor, absorbed)
   result.emails = distinct([...survivor.emails, ...absorbed.emails], email => email.trim().toLowerCase())
   for (const field of ['phones', 'tags', 'topics', 'channels', 'listIds', 'lockedFields'] as const) {
