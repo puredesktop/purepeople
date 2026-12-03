@@ -60,6 +60,7 @@ export interface EnrichmentUndoSnapshot {
   appliedFields: EnrichmentFieldKey[]
   appliedAt: string
   previousScalars: Partial<Record<'name' | 'title' | 'org' | 'location', string | undefined>>
+  appliedScalars: Partial<Record<'name' | 'title' | 'org' | 'location', string>>
   addedEmails: string[]
   addedPhones: string[]
   addedLinkUrls: string[]
@@ -296,9 +297,9 @@ const STANDALONE_CITIES = new Set([
   'toronto',
 ])
 
-// Linear-time token patterns (no nested quantifiers, bounded character classes).
+// Linear-time token patterns (no nested quantifiers, bounded to MAX_LINE_CHARS so long URLs never truncate mid-query).
 const EMAIL_RE = /[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,190}\.[A-Z]{2,24}/gi
-const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>()[\]"']{3,220}/gi
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>()[\]"']{3,400}/gi
 const BARE_SOCIAL_RE =
   /\b((?:linkedin\.com\/(?:in|company)\/|github\.com\/|x\.com\/|twitter\.com\/|bsky\.app\/profile\/|mastodon\.social\/@|orcid\.org\/)[A-Za-z0-9._~/%@+-]{1,120})/gi
 const LABELED_HANDLE_RE =
@@ -1081,6 +1082,7 @@ export function applySignatureEnrichment(
   const skippedLockedFields: EnrichmentFieldKey[] = []
   const otherOwnedEmails = emailsOwnedByOtherContacts(store.contacts, contactId)
   const previousScalars: EnrichmentUndoSnapshot['previousScalars'] = {}
+  const appliedScalars: EnrichmentUndoSnapshot['appliedScalars'] = {}
   const addedEmails: string[] = []
   const addedPhones: string[] = []
   const addedLinkUrls: string[] = []
@@ -1102,18 +1104,22 @@ export function applySignatureEnrichment(
 
     if (item.field === 'name' && item.scalarValue) {
       previousScalars.name = existing.name
+      appliedScalars.name = item.scalarValue
       next.name = item.scalarValue
       appliedFields.push('name')
     } else if (item.field === 'title' && item.scalarValue) {
       previousScalars.title = existing.title
+      appliedScalars.title = item.scalarValue
       next.title = item.scalarValue
       appliedFields.push('title')
     } else if (item.field === 'org' && item.scalarValue) {
       previousScalars.org = existing.org
+      appliedScalars.org = item.scalarValue
       next.org = item.scalarValue
       appliedFields.push('org')
     } else if (item.field === 'location' && item.scalarValue) {
       previousScalars.location = existing.location
+      appliedScalars.location = item.scalarValue
       next.location = item.scalarValue
       appliedFields.push('location')
     } else if (item.field === 'emails' && item.arrayValues?.length) {
@@ -1159,6 +1165,7 @@ export function applySignatureEnrichment(
     appliedFields,
     appliedAt: now,
     previousScalars,
+    appliedScalars,
     addedEmails,
     addedPhones,
     addedLinkUrls,
@@ -1215,30 +1222,38 @@ export function undoSignatureEnrichment(
   const restored: ContactRecord = structuredClone(live)
   const appliedSet = new Set(snapshot.appliedFields)
 
-  if (appliedSet.has('name') && snapshot.previousScalars.name !== undefined) {
+  if (
+    appliedSet.has('name') &&
+    snapshot.previousScalars.name !== undefined &&
+    !isFieldLocked(live, 'name') &&
+    live.name === snapshot.appliedScalars.name
+  ) {
     restored.name = snapshot.previousScalars.name
   }
   for (const field of ['title', 'org', 'location'] as const) {
     if (!appliedSet.has(field)) continue
+    // Never clobber a field that was subsequently edited or locked after Apply.
+    if (isFieldLocked(live, field)) continue
+    if (live[field] !== snapshot.appliedScalars[field]) continue
     const prev = snapshot.previousScalars[field]
     if (prev === undefined) delete restored[field]
     else restored[field] = prev
   }
 
-  if (appliedSet.has('emails') && snapshot.addedEmails.length > 0) {
+  if (appliedSet.has('emails') && snapshot.addedEmails.length > 0 && !isFieldLocked(live, 'emails')) {
     const removeSet = new Set(snapshot.addedEmails.map(normalizeEmail))
     const remaining = restored.emails.filter(email => !removeSet.has(normalizeEmail(email)))
     if (remaining.length > 0) restored.emails = remaining
   }
 
-  if (appliedSet.has('phones') && snapshot.addedPhones.length > 0) {
+  if (appliedSet.has('phones') && snapshot.addedPhones.length > 0 && !isFieldLocked(live, 'phones')) {
     const removeDigits = new Set(snapshot.addedPhones.map(phoneDigits))
     const remaining = (restored.phones ?? []).filter(phone => !removeDigits.has(phoneDigits(phone)))
     if (remaining.length === 0 && snapshot.previousPhonesUndefined) delete restored.phones
     else restored.phones = remaining
   }
 
-  if (appliedSet.has('links') && snapshot.addedLinkUrls.length > 0) {
+  if (appliedSet.has('links') && snapshot.addedLinkUrls.length > 0 && !isFieldLocked(live, 'links')) {
     const removeUrls = new Set(snapshot.addedLinkUrls.map(url => url.toLowerCase()))
     const remaining = (restored.links ?? []).filter(link => !removeUrls.has(link.url.toLowerCase()))
     if (remaining.length === 0 && snapshot.previousLinksUndefined) delete restored.links

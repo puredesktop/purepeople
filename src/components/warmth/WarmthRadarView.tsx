@@ -17,6 +17,8 @@ import {
   copyText,
   queueCheckInDraftOutbox,
   readCheckInDraftOutbox,
+  removeCheckInDraftOutbox,
+  retryCheckInDraftToPureMail,
   type QueuedCheckInDraft,
 } from '../../lib/peopleBridge'
 import { primaryLook, quiet, quietLabel, statusLabel } from '../../ui/styles'
@@ -101,6 +103,7 @@ export function WarmthRadarView({
   const [draftContextSummary, setDraftContextSummary] = useState('')
   const [draftStatus, setDraftStatus] = useState<string | null>(null)
   const [outbox, setOutbox] = useState<QueuedCheckInDraft[]>(() => readCheckInDraftOutbox())
+  const [outboxOpen, setOutboxOpen] = useState(false)
   const [actionFeedback, setActionFeedback] = useState<string | null>(null)
 
   const radar = useMemo(
@@ -229,6 +232,15 @@ export function WarmthRadarView({
           </RadarSubtitle>
         </HeaderLeft>
         <HeaderRight>
+          {outbox.length > 0 ? (
+            <HeaderBtn
+              type="button"
+              aria-expanded={outboxOpen}
+              onClick={() => setOutboxOpen(open => !open)}
+            >
+              Draft Outbox ({outbox.length})
+            </HeaderBtn>
+          ) : null}
           <HeaderBtn type="button" onClick={() => onOpenSignatureEnrich(focusedContactId ?? undefined)}>
             Signature Enrich
           </HeaderBtn>
@@ -292,6 +304,81 @@ export function WarmthRadarView({
           onChange={event => onQueryChange(event.currentTarget.value)}
         />
       </Toolbar>
+
+      {outboxOpen && outbox.length > 0 ? (
+        <OutboxPanel aria-label="Queued Check-In Draft Outbox">
+          <OutboxHead>
+            <div>
+              <HeaderKicker>Local Draft Outbox</HeaderKicker>
+              <OutboxTitle>Queued Check-In Drafts ({outbox.length})</OutboxTitle>
+            </div>
+            <SmallBtn type="button" onClick={() => setOutboxOpen(false)}>
+              Hide
+            </SmallBtn>
+          </OutboxHead>
+          <OutboxList>
+            {outbox.map(entry => {
+              const matchedAssessment = radar.all.find(item => item.contact.id === entry.contactId)
+              return (
+                <OutboxItem key={entry.id}>
+                  <OutboxMeta>
+                    <strong>{entry.to.name}</strong>
+                    <span>{entry.subject}</span>
+                    <OutboxDelivery>
+                      {entry.delivery === 'puremail-intent'
+                        ? 'Handed to PureMail'
+                        : entry.delivery === 'local-outbox-deferred'
+                          ? 'Deferred — retry when PureMail composer is free'
+                          : 'Saved locally — copy or open in PureMail'}
+                    </OutboxDelivery>
+                  </OutboxMeta>
+                  <OutboxActions>
+                    {matchedAssessment ? (
+                      <SmallBtn
+                        type="button"
+                        onClick={() => {
+                          setDraftAssessmentId(matchedAssessment.contact.id)
+                          setDraftSubject(entry.subject)
+                          setDraftBody(entry.body)
+                          setDraftContextSummary(matchedAssessment.decayReason)
+                          setDraftStatus('Reopened saved draft from local outbox.')
+                        }}
+                      >
+                        Reopen
+                      </SmallBtn>
+                    ) : null}
+                    {entry.delivery === 'local-outbox-deferred' ? (
+                      <SmallBtn
+                        type="button"
+                        onClick={async () => {
+                          const retried = await retryCheckInDraftToPureMail(entry.id)
+                          setOutbox(readCheckInDraftOutbox())
+                          if (retried?.delivery === 'puremail-intent') {
+                            setActionFeedback(`Handed ${entry.to.name}'s draft to PureMail.`)
+                          } else {
+                            setActionFeedback('PureMail still has another pending draft — kept safely in local outbox.')
+                          }
+                        }}
+                      >
+                        Send to PureMail
+                      </SmallBtn>
+                    ) : null}
+                    <SmallBtn
+                      type="button"
+                      onClick={() => {
+                        setOutbox(removeCheckInDraftOutbox(entry.id))
+                        setActionFeedback(`Removed ${entry.to.name}'s draft from local outbox.`)
+                      }}
+                    >
+                      Remove
+                    </SmallBtn>
+                  </OutboxActions>
+                </OutboxItem>
+              )
+            })}
+          </OutboxList>
+        </OutboxPanel>
+      ) : null}
 
       <RadarList role="list" aria-label="Tracked relationships">
         {radar.filtered.length === 0 ? (
@@ -1370,4 +1457,82 @@ const DrawerFooter = styled.div`
       order: -1;
     }
   }
+`
+
+const OutboxPanel = styled.section`
+  border: 1px solid var(--n-line);
+  border-left: 3px solid var(--p-text);
+  border-radius: 0;
+  background: var(--n-panel);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+`
+
+const OutboxHead = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+`
+
+const OutboxTitle = styled.h2`
+  margin: 2px 0 0;
+  font-family: ${SERIF};
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--pp-ink-deep);
+`
+
+const OutboxList = styled.div`
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--n-fence);
+`
+
+const OutboxItem = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--n-fence);
+
+  &:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+`
+
+const OutboxMeta = styled.div`
+  min-width: 0;
+  flex: 1 1 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: ${SANS};
+  font-size: 13px;
+  color: var(--pp-ink);
+
+  strong {
+    font-weight: 600;
+    color: var(--pp-ink-deep);
+  }
+  span {
+    overflow-wrap: anywhere;
+  }
+`
+
+const OutboxDelivery = styled.span`
+  font-size: 12px;
+  color: var(--pp-text-soft);
+`
+
+const OutboxActions = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 `

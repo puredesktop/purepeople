@@ -130,6 +130,14 @@ describe('parseEmailSignature', () => {
       { label: 'example.org', url: 'https://example.org/?contact=office@example.org' },
     ])
   })
+
+  it('strips long URLs (>220 chars) completely so trailing query-param emails are never extracted', () => {
+    const longQuery = 'x'.repeat(240)
+    const raw = `Jamie Foster\nhttps://example.org/track?token=${longQuery}&contact=office@example.org`
+    const parsed = parseEmailSignature(raw)
+    expect(parsed.emails).toEqual([])
+    expect(parsed.websites).toHaveLength(1)
+  })
 })
 
 describe('matching, lockedFields diff protection, Apply & Undo lifecycle', () => {
@@ -245,7 +253,28 @@ describe('matching, lockedFields diff protection, Apply & Undo lifecycle', () =>
     expect(undone.contact?.links).toBeUndefined()
     expect(undone.contact?.notes).toBe('Met at Frankfurt Book Fair')
     expect(undone.contact?.lockedFields).toContain('notes')
-    expect(undone.store.contacts[1]).toBe(otherContact)
+    // Undo never overwrites a field that was subsequently edited and locked after Apply
+    const editedTitle = upsertContact(
+      applied.store,
+      { email: contact.id, title: 'SVP Editorial Strategy' },
+      'user',
+      '2026-12-03T12:06:00.000Z',
+    ).store
+    const undoneLockedTitle = undoSignatureEnrichment(editedTitle, applied.undoSnapshot, '2026-12-03T12:12:00.000Z')
+    expect(undoneLockedTitle.contact?.title).toBe('SVP Editorial Strategy')
+    expect(undoneLockedTitle.contact?.location).toBeUndefined()
+  })
+
+  it('locks emails on explicit setEmails removal so older signatures cannot silently restore removed aliases', () => {
+    let store = upsertContact(emptyPeopleStore(), { email: 'old@example.org', name: 'Ana' }, 'user').store
+    store = upsertContact(store, { email: 'old@example.org', setEmails: ['ana@example.org'] }, 'user').store
+    expect(store.contacts[0]!.lockedFields).toContain('emails')
+
+    const parsed = parseEmailSignature('Ana\nold@example.org')
+    const diff = computeSignatureDiff(store.contacts[0]!, parsed, { allContacts: store.contacts })
+    const emailDiff = diff.fields.find(f => f.field === 'emails')
+    expect(emailDiff?.status).toBe('locked')
+    expect(emailDiff?.defaultSelected).toBe(false)
   })
 
   it('refuses to assign an email address already owned by another contact', () => {

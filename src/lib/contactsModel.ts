@@ -321,7 +321,15 @@ export function upsertContact(
     'topics',
     'channels',
   ] as const
-  const touched = settable.filter(field => patch[field] !== undefined || (field === 'notes' && patch.notesHtml !== undefined))
+  const touched: string[] = settable.filter(
+    field => patch[field] !== undefined || (field === 'notes' && patch.notesHtml !== undefined),
+  )
+  const replacedEmails = (patch.setEmails ?? [])
+    .map(normalizeEmail)
+    .filter(item => item.includes('@'))
+  if (patch.setEmails !== undefined && replacedEmails.length > 0) {
+    touched.push('emails')
+  }
 
   let base: ContactRecord = existing ?? {
     id: store.contacts.some(contact => contact.mergeProgress?.absorbedIds.includes(email)) ? `contact_${crypto.randomUUID()}` : email,

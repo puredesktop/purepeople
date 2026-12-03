@@ -85,26 +85,43 @@ export function SignatureEnrichModal({
     [targetContact, parsed, rawText, store.contacts],
   )
 
-  // Reset selected checkboxes whenever the diff fields or locked states change.
-  const diffSignatureKey = useMemo(
-    () =>
-      diff
-        ? `${diff.contactId}|${diff.fields
-            .map(f => `${f.field}:${f.status}:${f.proposedDisplay}`)
-            .join(',')}`
-        : '',
-    [diff],
-  )
+  // Reset checkbox defaults only when the target contact or pasted signature text changes;
+  // unlocking one field must preserve any fields the user already unchecked.
+  const sourceContextKey = `${targetContact?.id ?? ''}|${rawText}`
+  const prevSourceContextRef = useRef<string>('')
+  const prevLockedFieldsRef = useRef<Set<EnrichmentFieldKey>>(new Set())
 
   useEffect(() => {
     if (!diff) {
       setSelectedFields(new Set())
+      prevSourceContextRef.current = sourceContextKey
+      prevLockedFieldsRef.current = new Set()
       return
     }
-    setSelectedFields(
-      new Set(diff.fields.filter(f => f.defaultSelected).map(f => f.field)),
+    const currentLocked = new Set(
+      diff.fields.filter(f => f.isLocked).map(f => f.field),
     )
-  }, [diffSignatureKey, diff])
+    if (prevSourceContextRef.current !== sourceContextKey) {
+      setSelectedFields(
+        new Set(diff.fields.filter(f => f.defaultSelected).map(f => f.field)),
+      )
+    } else {
+      setSelectedFields(prev => {
+        const next = new Set<EnrichmentFieldKey>()
+        for (const item of diff.fields) {
+          const selectable = !item.isLocked && (item.status === 'new' || item.status === 'update')
+          if (!selectable) continue
+          // Preserve user's existing selection; auto-select only fields that just unlocked.
+          if (prev.has(item.field) || prevLockedFieldsRef.current.has(item.field)) {
+            next.add(item.field)
+          }
+        }
+        return next
+      })
+    }
+    prevSourceContextRef.current = sourceContextKey
+    prevLockedFieldsRef.current = currentLocked
+  }, [sourceContextKey, diff])
 
   const toggleField = (field: EnrichmentFieldKey): void => {
     setSelectedFields(prev => {

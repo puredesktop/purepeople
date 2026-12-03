@@ -65,5 +65,11 @@ describe('requestMailCompose over Mail\'s shared file', () => {
     expect(second.delivery).toBe('local-outbox-deferred')
     // compose-intents.json still holds ONLY Alex's draft — never combined with Sam!
     expect(Object.keys(file.entries)).toHaveLength(1)
+
+    // Starting an ordinary email while a personalized check-in draft is pending must NOT mix recipients
+    await expect(
+      requestMailCompose([{ name: 'Other', email: 'other@x.example' }]),
+    ).rejects.toThrow(/personalized draft/i)
+    expect(Object.keys(file.entries)).toHaveLength(1)
   })
 })

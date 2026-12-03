@@ -199,17 +199,21 @@ function assessWithLookup(
   const { days: expectedCadenceDays, source: cadenceSource } = resolveExpectedCadence(contact)
   const matchedEncounters = contactEncounters(contact, encounterLookup)
 
-  let latestMs: number | null = parseTimestamp(contact.lastSeenAt)
-  let latestIso = contact.lastSeenAt
+  const nonInteractionAt = new Set<string>()
+  let latestInteractionMs: number | null = null
+  let latestInteractionIso = ''
   let latestContextMs = -Infinity
   let lastTouchContext: string | undefined
 
   for (const source of contact.sources ?? []) {
-    if (!isInteractionSource(source)) continue
+    if (!isInteractionSource(source)) {
+      if (source.at) nonInteractionAt.add(source.at)
+      continue
+    }
     const ms = parseTimestamp(source.at)
-    if (ms !== null && (latestMs === null || ms > latestMs)) {
-      latestMs = ms
-      latestIso = source.at
+    if (ms !== null && (latestInteractionMs === null || ms > latestInteractionMs)) {
+      latestInteractionMs = ms
+      latestInteractionIso = source.at
     }
     const ctx = isRecipientSafeContext(source.context)
     if (ctx && (ms ?? 0) >= latestContextMs) {
@@ -220,14 +224,30 @@ function assessWithLookup(
 
   for (const encounter of matchedEncounters) {
     const ms = parseTimestamp(encounter.at)
-    if (ms !== null && (latestMs === null || ms > latestMs)) {
-      latestMs = ms
-      latestIso = encounter.at
+    if (ms !== null && (latestInteractionMs === null || ms > latestInteractionMs)) {
+      latestInteractionMs = ms
+      latestInteractionIso = encounter.at
     }
     const subject = isRecipientSafeContext(encounter.subject)
     if (subject && (ms ?? 0) >= latestContextMs) {
       latestContextMs = ms ?? 0
       lastTouchContext = subject
+    }
+  }
+
+  // Ignore contact.lastSeenAt when it was stamped by a non-interaction source (e.g. metadata-only CSV import)
+  // and real interaction sources exist.
+  const lastSeenMs = parseTimestamp(contact.lastSeenAt)
+  const lastSeenWasNonInteraction =
+    Boolean(contact.lastSeenAt) && nonInteractionAt.has(contact.lastSeenAt)
+
+  let latestMs: number | null = latestInteractionMs
+  let latestIso = latestInteractionIso
+
+  if (lastSeenMs !== null && (!lastSeenWasNonInteraction || latestMs === null)) {
+    if (latestMs === null || lastSeenMs > latestMs) {
+      latestMs = lastSeenMs
+      latestIso = contact.lastSeenAt
     }
   }
 

@@ -27,6 +27,8 @@ vi.mock('../../lib/peopleBridge', () => ({
   publishOpenRecordContext: vi.fn(async () => {}),
   queueCheckInDraftOutbox: bridgeMocks.queueCheckInDraftOutbox,
   readCheckInDraftOutbox: bridgeMocks.readCheckInDraftOutbox,
+  removeCheckInDraftOutbox: vi.fn(() => []),
+  retryCheckInDraftToPureMail: vi.fn(async () => null),
   requestMailCompose: vi.fn(async () => {}),
   saveTextFileAs: vi.fn(),
 }))

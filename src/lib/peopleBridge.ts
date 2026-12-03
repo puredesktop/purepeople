@@ -124,6 +124,28 @@ export function readCheckInDraftOutbox(): QueuedCheckInDraft[] {
   }
 }
 
+export function removeCheckInDraftOutbox(id: string): QueuedCheckInDraft[] {
+  const next = readCheckInDraftOutbox().filter(item => item.id !== id)
+  try {
+    window.localStorage.setItem(DRAFT_OUTBOX_KEY, JSON.stringify(next))
+  } catch {
+    // Ignore storage quota / privacy mode errors in non-persistent frames.
+  }
+  return next
+}
+
+function hasPendingRichDraft(entries: Record<string, unknown> | undefined): boolean {
+  if (!entries) return false
+  return Object.values(entries).some(raw => {
+    if (!raw || typeof raw !== 'object') return false
+    const entry = raw as { subject?: unknown; body?: unknown }
+    return Boolean(
+      (typeof entry.subject === 'string' && entry.subject.trim()) ||
+        (typeof entry.body === 'string' && entry.body.trim()),
+    )
+  })
+}
+
 export async function requestMailCompose(
   recipients: { name: string; email: string }[],
 ): Promise<void> {
@@ -136,6 +158,9 @@ export async function requestMailCompose(
       PLATFORM_BRIDGE_METHODS.STORAGE_READ_JSON,
       [{ appSlug: MAIL_APP_SLUG, fileName: COMPOSE_INTENTS_FILE }],
     )) as { value?: { entries?: Record<string, unknown> }; version?: string | null } | null
+    if (hasPendingRichDraft(existing?.value?.entries)) {
+      throw new Error('A personalized draft is still waiting in PureMail. Open or clear it in PureMail before starting another email.')
+    }
     const entries = {
       ...(existing?.value?.entries ?? {}),
       [id]: { id, at: new Date().toISOString(), from: appSlug, to: recipients },
@@ -244,6 +269,33 @@ export async function queueCheckInDraftOutbox(input: {
     // Ignore storage quota / privacy mode errors in non-persistent frames.
   }
   return entry
+}
+
+/** Retry handing a previously deferred local check-in draft to PureMail once PureMail's queue is clear. */
+export async function retryCheckInDraftToPureMail(
+  id: string,
+): Promise<QueuedCheckInDraft | null> {
+  const existing = readCheckInDraftOutbox()
+  const target = existing.find(item => item.id === id)
+  if (!target) return null
+  if (isStandaloneDevMode() || !target.to.email.trim()) return target
+  const handedOff = await tryWriteIsolatedCheckInComposeIntent(target.to, {
+    subject: target.subject,
+    body: target.body,
+  })
+  const updated: QueuedCheckInDraft = {
+    ...target,
+    delivery: handedOff ? 'puremail-intent' : 'local-outbox-deferred',
+  }
+  try {
+    window.localStorage.setItem(
+      DRAFT_OUTBOX_KEY,
+      JSON.stringify(existing.map(item => (item.id === id ? updated : item))),
+    )
+  } catch {
+    // Ignore storage quota / privacy mode errors in non-persistent frames.
+  }
+  return updated
 }
 
 /**

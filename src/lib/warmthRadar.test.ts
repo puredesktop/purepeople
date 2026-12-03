@@ -274,4 +274,22 @@ describe('check-in draft generation & store mutations', () => {
     expect(draft.subject).not.toContain('bottom-line pricing')
     expect(draft.body).not.toContain('bottom-line pricing')
   })
+
+  it('ignores CSV import lastSeenAt timestamps when real interaction sources exist', () => {
+    const importedToday = makeContact({
+      id: 'csv-contact',
+      name: 'CSV Overdue VIP',
+      isVip: true,
+      cadenceDays: 30,
+      lastSeenAt: NOW, // stamped by a metadata-only CSV import
+      sources: [
+        { app: 'import', at: NOW },
+        { app: 'mail', at: daysAgoIso(52), context: 'Editorial review' },
+      ],
+    })
+    const assessed = assessContactWarmth(importedToday, { now: NOW })
+    expect(assessed.daysSinceLastTouch).toBe(52)
+    expect(assessed.tier).toBe('cooling')
+    expect(assessed.isCoolingVip).toBe(true)
+  })
 })
