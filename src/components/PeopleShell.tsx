@@ -1,6 +1,17 @@
 import { useHeldCommand } from '@purescience/platform-ui/bridge/react/heldCommand'
 import { CustomerView } from './customers/CustomerView'
+import { SignatureEnrichModal } from './enrichment/SignatureEnrichModal'
+import { WarmthRadarView } from './warmth/WarmthRadarView'
 import { CrossAppDragHandle } from '@purescience/platform-ui/components/assets/CrossAppDragHandle'
+import {
+  assessContactWarmth,
+  buildWarmthRadar,
+  CADENCE_PRESETS,
+  setContactCadence,
+  setContactVip,
+  type WarmthFilter,
+  type WarmthTier,
+} from '../lib/warmthRadar'
 import { useContactMerge } from '../hooks/useContactMerge'
 import { MergePerson } from './people/MergePerson'
 import { scopeTitle, type BoardScope } from '../lib/eventBoard'
@@ -10,7 +21,7 @@ import { Action } from './common/RecordControls'
 import { editRetainedDetail } from '../lib/contactDetails'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { createGlobalStyle, styled } from 'styled-components'
-import { primaryLook, quiet, quietLabel } from '../ui/styles'
+import { primaryLook, quiet, quietLabel, statusLabel } from '../ui/styles'
 import {
   usePlatformAgentTools,
   type AgentToolHandler,
@@ -435,7 +446,10 @@ export function PeopleShell({
 
   const now = Date.now()
   const [customersOpen, setCustomersOpen] = useState(false)
-  const [tab, setTab] = useState<'people' | 'orgs'>('people')
+  const [tab, setTab] = useState<'people' | 'orgs' | 'warmth'>('people')
+  const [warmthFilter, setWarmthFilter] = useState<WarmthFilter>('all')
+  const [warmthDraftContactId, setWarmthDraftContactId] = useState<string | null>(null)
+  const [signatureEnrich, setSignatureEnrich] = useState<{ contactId?: string | null } | null>(null)
   /** null = every person; otherwise the list being worked through. */
   const [activeListId, setActiveListId] = useState<string | null>(null)
   const [newListOpen, setNewListOpen] = useState(false)
@@ -453,7 +467,7 @@ export function PeopleShell({
   /** A person's network over the app, optionally scoped to the board it came from. */
   const [network, setNetwork] = useState<{ centerId: string; scopeIds?: string[]; label?: string } | null>(null)
   const [navStack, setNavStack] = useState<
-    { tab: 'people' | 'orgs'; id: string | null }[]
+    { tab: 'people' | 'orgs' | 'warmth'; id: string | null }[]
   >([])
   const [newDraft, setNewDraft] = useState<string | null>(null)
   const [deleteArmed, setDeleteArmed] = useState(false)
@@ -518,6 +532,14 @@ export function PeopleShell({
   const selectedContactOrg = useMemo(
     () => (selected ? orgForContact(store, selected) ?? null : null),
     [store, selected],
+  )
+  const warmthRadar = useMemo(
+    () => buildWarmthRadar(store, { filter: warmthFilter, query }),
+    [store, warmthFilter, query],
+  )
+  const selectedWarmth = useMemo(
+    () => (selected ? assessContactWarmth(selected, { encounters: store.encounters }) : null),
+    [selected, store.encounters],
   )
 
   // Keep the drawer grounded in the record on screen. Publishing replaces the
@@ -654,7 +676,7 @@ export function PeopleShell({
   const pushNav = (): void =>
     setNavStack(stack => [
       ...stack.slice(-15),
-      { tab, id: tab === 'people' ? selectedId : selectedOrgId },
+      { tab, id: tab === 'orgs' ? selectedOrgId : selectedId },
     ])
   const openPerson = (id: string, push = false): void => {
     if (push) pushNav()
@@ -691,13 +713,13 @@ export function PeopleShell({
     if (!top) return
     setNavStack(stack => stack.slice(0, -1))
     setTab(top.tab)
-    if (top.tab === 'people') setSelectedId(top.id)
-    else setSelectedOrgId(top.id)
+    if (top.tab === 'orgs') setSelectedOrgId(top.id)
+    else setSelectedId(top.id)
   }
 
   // ---- person editing ------------------------------------------------
   const editField = (
-    field: 'name' | 'org' | 'title' | 'avatarUrl' | 'status',
+    field: 'name' | 'org' | 'title' | 'location' | 'avatarUrl' | 'status',
     value: string,
   ): void => {
     if (!selected) return
@@ -1386,6 +1408,18 @@ export function PeopleShell({
               {storeOrgs(store).length}
             </TabCount>
           </RailTab>
+          <RailTab role="tab" aria-selected={tab === 'warmth'} $active={tab === 'warmth'} onClick={() => setTab('warmth')}>
+            <span>Warmth</span>
+            {warmthRadar.summary.coolingVipCount > 0 ? (
+              <WarmthTabAlert title={`${warmthRadar.summary.coolingVipCount} cooling VIP`}>
+                {warmthRadar.summary.coolingVipCount}
+              </WarmthTabAlert>
+            ) : (
+              <TabCount $active={tab === 'warmth'}>
+                {warmthRadar.summary.coolingCount}
+              </TabCount>
+            )}
+          </RailTab>
           <RailTab role="tab" aria-selected={false} $active={false} onClick={() => { flushNow(); setTab('people'); setCustomersOpen(true) }}>
             <span>Customers</span>
           </RailTab>
@@ -1430,9 +1464,11 @@ export function PeopleShell({
                   ? 'Search people'
                   : tab === 'orgs'
                   ? 'Search orgs, industries, domains'
-                  : activeList
-                    ? `Search ${activeList.name}`
-                    : 'Search people, orgs, tags'
+                  : tab === 'warmth'
+                    ? 'Filter warmth radar'
+                    : activeList
+                      ? `Search ${activeList.name}`
+                      : 'Search people, orgs, tags'
               }
               value={query}
               onChange={event => setQuery(event.currentTarget.value)}
@@ -1533,6 +1569,9 @@ export function PeopleShell({
                       Open as board
                     </SortMenuItem>
                   ) : null}
+                  <SortMenuItem role="menuitem" $active={false} onClick={() => { setMoreMenuOpen(false); setSignatureEnrich({ contactId: selected?.id ?? null }) }}>
+                    Enrich from email signature…
+                  </SortMenuItem>
                   <SortMenuItem role="menuitem" $active={false} onClick={() => { setMoreMenuOpen(false); csvFileRef.current?.click() }}>
                     Import from a spreadsheet (CSV)…
                   </SortMenuItem>
@@ -1650,7 +1689,40 @@ export function PeopleShell({
           <ImportPanel role="alert">Could not save: {saveError}. Your change was not confirmed; retry it.</ImportPanel>
         ) : null}
         <RailList>
-          {tab === 'people' ? (
+          {tab === 'warmth' ? (
+            <>
+              {warmthRadar.filtered.map(item => (
+                <RailRow
+                  key={item.contact.id}
+                  {...contactAgentRefs(item.contact)}
+                  $active={selected?.id === item.contact.id}
+                  onClick={() => {
+                    setSelectedId(item.contact.id)
+                  }}
+                >
+                  <RailRowText>
+                    <RailRowName $active={selected?.id === item.contact.id}>
+                      {item.isVip ? '★ ' : ''}
+                      {item.contact.name}
+                    </RailRowName>
+                    <RailRowSub>
+                      {item.decayReason}
+                    </RailRowSub>
+                  </RailRowText>
+                  <RailWarmthPill $tier={item.tier}>
+                    {item.warmthScore}
+                  </RailWarmthPill>
+                </RailRow>
+              ))}
+              {warmthRadar.filtered.length === 0 && (
+                <EmptyNote>
+                  {store.contacts.length === 0
+                    ? 'No people yet. Add someone or enrich a signature to track warmth.'
+                    : 'No contacts match this warmth filter.'}
+                </EmptyNote>
+              )}
+            </>
+          ) : tab === 'people' ? (
             <>
               {stalePartition.recent.map(contact => (
                 <RailRow
@@ -1810,8 +1882,22 @@ export function PeopleShell({
         </RailList>
       </Rail>
 
-      <Detail {...compactPart('detail')} data-agent-ref="@open" data-agent-label={(tab === 'orgs' ? selectedOrg?.name : selected?.name) || 'People'}>
-        {tab === 'orgs' ? (
+      <Detail {...compactPart('detail')} data-agent-ref="@open" data-agent-label={(tab === 'orgs' ? selectedOrg?.name : tab === 'warmth' ? 'Warmth Radar' : selected?.name) || 'People'}>
+        {tab === 'warmth' ? (
+          <WarmthRadarView
+            store={store}
+            update={commit}
+            filter={warmthFilter}
+            onFilterChange={setWarmthFilter}
+            query={query}
+            onQueryChange={setQuery}
+            focusedContactId={selectedId}
+            initialDraftContactId={warmthDraftContactId}
+            onDraftOpened={() => setWarmthDraftContactId(null)}
+            onOpenPerson={contactId => openPerson(contactId, true)}
+            onOpenSignatureEnrich={contactId => setSignatureEnrich({ contactId: contactId ?? null })}
+          />
+        ) : tab === 'orgs' ? (
           selectedOrg ? (
             <>
               <DetailScroll {...orgAgentRefs(selectedOrg)}>
@@ -2290,6 +2376,9 @@ export function PeopleShell({
                       onChange={items => editList('tags', items)}
                     />
                       <HeaderActions {...compactHide}>
+                        <HeaderAction role="button" onClick={() => setSignatureEnrich({ contactId: selected.id })} title="Parse an email signature locally with lockedFields protection">
+                          Signature Enrich
+                        </HeaderAction>
                         <HeaderAction role="button" onClick={() => setNetwork({ centerId: selected.id })} title="Who they share threads and meetings with">
                           Network
                         </HeaderAction>
@@ -2359,6 +2448,82 @@ export function PeopleShell({
                       />
                     </ValueLine>
                   </FieldRow>
+
+                  <FieldRow $label={116}>
+                    <FieldLabel>Location</FieldLabel>
+                    <ValueLine>
+                      <Inline
+                        value={selected.location ?? ''}
+                        empty="Add city or region"
+                        size={15}
+                        onCommit={value => editField('location', value)}
+                      />
+                    </ValueLine>
+                  </FieldRow>
+
+                  {selectedWarmth ? (
+                    <FieldRow $label={116} {...compactHide}>
+                      <FieldLabel>Warmth</FieldLabel>
+                      <WarmthCardRow>
+                        <WarmthSummaryLine>
+                          <WarmthTierTag $tier={selectedWarmth.tier}>
+                            {selectedWarmth.tier.charAt(0).toUpperCase() + selectedWarmth.tier.slice(1)} · {selectedWarmth.warmthScore}
+                          </WarmthTierTag>
+                          <WarmthReasonMeta>{selectedWarmth.decayReason}</WarmthReasonMeta>
+                        </WarmthSummaryLine>
+                        <WarmthInlineControls>
+                          <WarmthMiniBtn
+                            type="button"
+                            aria-pressed={selectedWarmth.isVip}
+                            $active={selectedWarmth.isVip}
+                            onClick={() =>
+                              setStore(current =>
+                                setContactVip(current, selected.id, !selectedWarmth.isVip),
+                              )
+                            }
+                          >
+                            {selectedWarmth.isVip ? '★ VIP' : '☆ Mark VIP'}
+                          </WarmthMiniBtn>
+                          <WarmthCadenceSelect
+                            aria-label={`Check-in cadence for ${selected.name}`}
+                            value={
+                              selectedWarmth.cadenceSource === 'custom'
+                                ? String(selectedWarmth.expectedCadenceDays)
+                                : 'auto'
+                            }
+                            onChange={event => {
+                              const raw = event.currentTarget.value
+                              setStore(current =>
+                                setContactCadence(
+                                  current,
+                                  selected.id,
+                                  raw === 'auto' ? null : Number(raw),
+                                ),
+                              )
+                            }}
+                          >
+                            <option value="auto">
+                              Auto ({selectedWarmth.isVip ? '30d' : '90d'})
+                            </option>
+                            {CADENCE_PRESETS.map(days => (
+                              <option key={days} value={String(days)}>
+                                Every {days}d
+                              </option>
+                            ))}
+                          </WarmthCadenceSelect>
+                          <WarmthMiniBtn
+                            type="button"
+                            onClick={() => {
+                              setWarmthDraftContactId(selected.id)
+                              setTab('warmth')
+                            }}
+                          >
+                            Draft Check-In
+                          </WarmthMiniBtn>
+                        </WarmthInlineControls>
+                      </WarmthCardRow>
+                    </FieldRow>
+                  ) : null}
 
                   <FieldRow $label={116}>
                     <FieldLabel>Channels</FieldLabel>
@@ -2491,6 +2656,16 @@ export function PeopleShell({
       </Detail>
 
       {merge.survivorId && <MergePerson store={store} workflow={merge} />}
+
+      {signatureEnrich ? (
+        <SignatureEnrichModal
+          store={store}
+          update={commit}
+          initialContactId={signatureEnrich.contactId}
+          onClose={() => setSignatureEnrich(null)}
+          onOpenPerson={contactId => openPerson(contactId, true)}
+        />
+      ) : null}
 
       {avatarZoom &&
       (tab === 'orgs' ? selectedOrg?.avatarUrl : selected?.avatarUrl) ? (
@@ -2698,17 +2873,20 @@ const Rail = styled.div.attrs(chrome('sidebar'))`
 const RailTabs = styled.div`
   padding: 10px var(--pure-chrome-inset);
   display: flex;
-  gap: 4px;
+  gap: 2px;
   align-items: center;
   border-bottom: 1px solid var(--pure-chrome-line);
+  min-width: 0;
+  overflow-x: auto;
 `
 
 /** A tab; the open one has the shared selected look (hairline round a faint ground, words ink). Never an under-bar. */
 const RailTab = styled.div<{ $active: boolean }>`
   display: flex;
+  flex: none;
   align-items: baseline;
-  gap: 6px;
-  padding: 5px 10px;
+  gap: 5px;
+  padding: 5px 8px;
   background: ${({ $active }) => ($active ? 'var(--p-chosen)' : 'transparent')};
   box-shadow: ${({ $active }) => ($active ? 'var(--p-chosen-edge)' : 'none')};
   cursor: pointer;
@@ -2727,6 +2905,127 @@ const RailTab = styled.div<{ $active: boolean }>`
   :root:root:root:root:root body && {
     box-shadow: ${({ $active }) => ($active ? 'var(--p-chosen-edge)' : 'none')};
   }
+`
+
+/** Same box as the plain tab count's line, so the tab strip never shifts when a VIP starts cooling. */
+const WarmthTabAlert = styled.span`
+  display: inline-flex;
+  align-self: center;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 0;
+  font-family: ${SANS};
+  background: var(--b-amber);
+  color: var(--b-on-amber);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+`
+
+const RailWarmthPill = styled.span<{ $tier: WarmthTier }>`
+  flex: none;
+  min-width: 26px;
+  text-align: center;
+  padding: 1px 5px;
+  border-radius: 0;
+  font-family: ${SANS};
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: ${({ $tier }) =>
+    $tier === 'warm'
+      ? 'var(--p-done-text)'
+      : $tier === 'steady'
+        ? 'var(--p-working-text)'
+        : $tier === 'cooling'
+          ? 'var(--b-amber)'
+          : 'var(--p-failed-text)'};
+  color: ${({ $tier }) =>
+    $tier === 'cooling'
+      ? 'var(--b-on-amber)'
+      : $tier === 'warm'
+        ? 'var(--p-done-on-text)'
+        : $tier === 'steady'
+          ? 'var(--p-working-on-text)'
+          : 'var(--p-failed-on-text)'};
+`
+
+const WarmthCardRow = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+`
+
+const WarmthSummaryLine = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+`
+
+const WarmthTierTag = styled.span<{ $tier: WarmthTier }>`
+  ${({ $tier }) =>
+    $tier === 'warm'
+      ? statusLabel('done')
+      : $tier === 'steady'
+        ? statusLabel('working')
+        : $tier === 'cooling'
+          ? statusLabel('needs-you')
+          : statusLabel('failed')}
+`
+
+const WarmthReasonMeta = styled.span`
+  min-width: 0;
+  font-family: ${SANS};
+  font-size: 13px;
+  color: var(--pp-text-soft);
+  overflow-wrap: anywhere;
+`
+
+const WarmthInlineControls = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+`
+
+const WarmthMiniBtn = styled.button<{ $active?: boolean }>`
+  ${quiet}
+  height: 26px;
+  padding: 0 8px;
+  font-family: ${SANS};
+  font-size: 12px;
+  ${({ $active }) =>
+    $active
+      ? `
+    border-radius: 0;
+    border-color: var(--p-text);
+    background: var(--p-chosen);
+    box-shadow: var(--p-chosen-edge);
+    &:hover:not(:disabled) { border-color: var(--p-text); background: var(--p-chosen); }
+  `
+      : ''}
+  &:focus-visible { outline: 2px solid var(--p-text); outline-offset: -1px; }
+`
+
+const WarmthCadenceSelect = styled.select`
+  height: 26px;
+  max-width: 100%;
+  padding: 0 6px;
+  border: 1px solid var(--n-btn-line);
+  border-radius: 0;
+  background: var(--n-sheet);
+  color: var(--pp-ink);
+  font-family: ${SANS};
+  font-size: 12px;
+  cursor: pointer;
+  &:focus-visible { outline: 2px solid var(--p-text); outline-offset: -1px; }
 `
 
 const TabCount = styled.span.attrs(chrome('meta'))<{ $active: boolean }>`
@@ -3093,6 +3392,7 @@ const HeaderAction = styled.span`
 const HeaderActions = styled.div`
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   gap: 6px;
   margin-left: auto;
 `

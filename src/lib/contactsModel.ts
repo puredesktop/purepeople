@@ -128,6 +128,9 @@ export function mergeFeedEntry(
       ...(entry.contact.title?.trim()
         ? { title: entry.contact.title.trim() }
         : {}),
+      ...(entry.contact.location?.trim()
+        ? { location: entry.contact.location.trim() }
+        : {}),
       ...(entry.contact.phones?.length
         ? { phones: entry.contact.phones }
         : {}),
@@ -184,7 +187,7 @@ export function mergeFeedEntry(
   ) {
     merged.name = betterName
   }
-  for (const field of ['org', 'title', 'notes', 'avatarUrl', 'status'] as const) {
+  for (const field of ['org', 'title', 'location', 'notes', 'avatarUrl', 'status'] as const) {
     const incoming = entry.contact[field]?.trim()
     if (incoming && !existing[field] && !isLocked(existing, field)) {
       merged[field] = incoming
@@ -245,6 +248,7 @@ export interface ContactUpsertPatch {
   name?: string
   org?: string
   title?: string
+  location?: string
   phones?: string[]
   notes?: string
   notesHtml?: string
@@ -254,6 +258,8 @@ export interface ContactUpsertPatch {
   status?: string
   topics?: string[]
   channels?: string[]
+  isVip?: boolean
+  cadenceDays?: number | null
   addEmails?: string[]
   /**
    * Replace the WHOLE address list (first entry is the primary). Invalid
@@ -305,6 +311,7 @@ export function upsertContact(
     'name',
     'org',
     'title',
+    'location',
     'phones',
     'notes',
     'avatarUrl',
@@ -314,7 +321,15 @@ export function upsertContact(
     'topics',
     'channels',
   ] as const
-  const touched = settable.filter(field => patch[field] !== undefined || (field === 'notes' && patch.notesHtml !== undefined))
+  const touched: string[] = settable.filter(
+    field => patch[field] !== undefined || (field === 'notes' && patch.notesHtml !== undefined),
+  )
+  const replacedEmails = (patch.setEmails ?? [])
+    .map(normalizeEmail)
+    .filter(item => item.includes('@'))
+  if (patch.setEmails !== undefined && replacedEmails.length > 0) {
+    touched.push('emails')
+  }
 
   let base: ContactRecord = existing ?? {
     id: store.contacts.some(contact => contact.mergeProgress?.absorbedIds.includes(email)) ? `contact_${crypto.randomUUID()}` : email,
@@ -333,6 +348,11 @@ export function upsertContact(
     ...(patch.name !== undefined ? { name: patch.name.trim() || email } : {}),
     ...(patch.org !== undefined ? { org: patch.org.trim() } : {}),
     ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
+    ...(patch.location !== undefined ? { location: patch.location.trim() } : {}),
+    ...(patch.isVip !== undefined ? { isVip: patch.isVip } : {}),
+    ...(patch.cadenceDays !== undefined
+      ? { cadenceDays: patch.cadenceDays === null ? undefined : Math.max(1, Math.round(patch.cadenceDays)) }
+      : {}),
     ...(patch.phones !== undefined ? { phones: patch.phones } : {}),
     ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
     ...(patch.notesHtml !== undefined
@@ -449,6 +469,7 @@ export function searchContacts(
       ...contact.emails,
       contact.org ?? '',
       contact.title ?? '',
+      contact.location ?? '',
       ...(contact.tags ?? []),
       contact.status ?? '',
       ...(contact.topics ?? []),

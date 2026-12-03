@@ -57,7 +57,12 @@ export interface ContactRecord {
   emails: string[]
   org?: string
   title?: string
+  location?: string
   phones?: string[]
+  /** Marks a VIP / high-priority relationship for Warmth Radar tracking. */
+  isVip?: boolean
+  /** Expected check-in cadence in days (e.g. 14, 30, 60, 90). */
+  cadenceDays?: number
   /** Plain-text notes — the searchable/agent-facing mirror of notesHtml. */
   notes?: string
   /** Rich-text notes (sanitized HTML) as edited in the app. */
@@ -204,6 +209,7 @@ export interface ContactFeedEntry {
     emails?: string[]
     org?: string
     title?: string
+    location?: string
     phones?: string[]
     notes?: string
     avatarUrl?: string
